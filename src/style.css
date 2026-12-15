@@ -171,3 +171,33 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 #library-list li { padding: 8px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; }
 #library-list li:hover { background: var(--panel-2); }
 #library-list .artist { color: var(--muted); }
+
+.mark-select { position: absolute; border: 2px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 3px rgba(91, 157, 255, 0.35); pointer-events: none; }
+
+#detail-panel h2 { display: flex; justify-content: space-between; align-items: center; }
+#detail-close { background: none; border: none; color: var(--muted); padding: 0 2px; }
+.detail-where { font-weight: 600; font-size: 15px; }
+.detail-result { margin: 10px 0 4px; font-size: 16px; font-weight: 600; }
+.detail-result.perfect, .chip.perfect, .tooltip.perfect { color: var(--perfect); }
+.detail-result.good, .chip.good, .tooltip.good { color: var(--good); }
+.detail-result.off, .chip.off, .tooltip.off { color: var(--off); }
+.detail-result.wrong, .chip.wrong, .tooltip.wrong { color: var(--wrong); }
+.detail-result.missed, .chip.missed, .tooltip.missed { color: var(--missed); }
+#detail-facts { margin: 4px 0 8px; padding-left: 18px; }
+#detail-facts li { margin: 3px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 10px; }
+.chip { font-size: 12px; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+#detail-loop { width: 100%; }
+
+.tooltip {
+  position: fixed;
+  z-index: 20;
+  max-width: 320px;
+  padding: 5px 9px;
+  font-size: 12px;
+  background: #111318;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}

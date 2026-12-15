@@ -5,6 +5,7 @@ import { freqToMidi } from './audio/dsp/yin';
 import { AudioInput, type HeardNote, type InputStatus } from './audio/input';
 import { PlaybackClock } from './coach/clock';
 import { DEFAULT_MATCH, Matcher, STRICTNESS, type Judgement, type MatchSettings, type Pass, type PlayedNote } from './coach/matcher';
+import { beatLabel, explainPosition, intervalWords, pitchClass, timingWords } from './coach/explain';
 import { summarize, type PassSummary } from './coach/summary';
 import { addHistory, loadHistory, loadSettings, saveSettings, type BassMix, type HistoryEntry, type Strictness } from './app/storage';
 import { TempoMap, extractExpected, findBassTrack, midiName, type ExpectedNote } from './score/expected';
@@ -102,6 +103,8 @@ function buildSong(): void {
     notes: extractExpected(track, lookup, tempo),
   };
   matcher = new Matcher(song.notes, matchSettings());
+  attempts.clear();
+  selectBeat(null);
   if (previous && previous.score === score && previous.track !== track) applyBassMix(previous.track, 'full');
   applyBassMix(track, mode === 'calibrate' ? 'quiet' : settings.bassMix);
   renderSongInfo();
@@ -461,7 +464,148 @@ const live = {
 function onJudgement(j: Judgement): void {
   overlay.show(j);
   if (j.passId === matcher?.currentPass?.id || !matcher?.currentPass) live.add(j);
+  const list = attempts.get(j.note.beat.id) ?? [];
+  list.push(j);
+  if (list.length > 12) list.shift();
+  attempts.set(j.note.beat.id, list);
+  if (selectedBeat === j.note.beat) renderDetails();
 }
+
+// ---------------------------------------------------------------- note details
+
+/** Every judgement per beat (keyed by beat id) since the song loaded. */
+const attempts = new Map<number, Judgement[]>();
+let selectedBeat: alphaTab.model.Beat | null = null;
+
+function selectBeat(beat: alphaTab.model.Beat | null): void {
+  selectedBeat = beat;
+  overlay.select(beat);
+  $('detail-panel').hidden = !beat;
+  if (beat) renderDetails();
+}
+
+api.beatMouseDown.on((beat) => {
+  if (song && beat.voice.bar.staff.track === song.track && !beat.isRest) selectBeat(beat);
+});
+$('detail-close').addEventListener('click', () => selectBeat(null));
+
+function li(text: string, className = ''): HTMLLIElement {
+  const el = document.createElement('li');
+  el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function renderDetails(): void {
+  const beat = selectedBeat;
+  if (!beat || !song) return;
+  const staff = song.track.staves[0];
+  const tuning = [...staff.tuning].reverse(); // lowest string first
+  const expected = song.notes.find((n) => n.beat === beat);
+  const notes = expected?.notes ?? beat.notes;
+  const where = notes
+    .map((n) => `${midiName(n.realValue)} · ${pitchClass(n.stringTuning)} string, ${n.fret === 0 ? 'open' : `fret ${n.fret}`}`)
+    .join(' + ');
+  $('detail-where').textContent = where;
+  const kinds: Record<string, string> = {
+    legato: 'Hammer-on, pull-off or slide: no new pluck expected.',
+    dead: 'Dead note: only the timing counts.',
+    harmonic: 'Harmonic: only the timing counts.',
+  };
+  const extra = [beatLabel(beat.voice.bar.index, beat.playbackStart)];
+  if (expected?.kind && kinds[expected.kind]) extra.push(kinds[expected.kind]);
+  if (expected?.optional) extra.push('Ghost or grace note: optional.');
+  $('detail-kind').textContent = extra.join(' · ');
+
+  const list = attempts.get(beat.id) ?? [];
+  const j = list[list.length - 1];
+  const result = $('detail-result');
+  const facts: HTMLLIElement[] = [];
+  if (!j) {
+    result.className = 'detail-result muted';
+    result.textContent = expected ? 'Not played yet.' : 'Not part of the scored notes.';
+  } else {
+    result.className = `detail-result ${markClass(j)}`;
+    const tempo = song.tempo.tempoAt(j.note.tick);
+    if (j.result === 'missed') {
+      result.textContent = 'Missed';
+      facts.push(li('Nothing was detected close enough to this note. If you did play it, check the input level or raise Sensitivity.'));
+    } else {
+      const exp = j.note.notes.reduce((a, b) => (b.realValue < a.realValue ? b : a));
+      if (j.result === 'wrong' && j.playedMidi !== null) {
+        const diff = Math.round(j.playedMidi) - exp.realValue;
+        result.textContent = `Wrong note: you played ${midiName(j.playedMidi)}, ${intervalWords(diff)}`;
+        const pos = explainPosition({ string: exp.string, fret: exp.fret }, j.playedMidi, tuning);
+        if (pos) facts.push(li(pos));
+      } else {
+        const label: Record<string, string> = { perfect: 'Spot on', good: 'Good', early: 'Right note, early', late: 'Right note, late' };
+        result.textContent = label[j.timingClass ?? 'good'] ?? 'Hit';
+        if (j.pitch === 'octave' && j.playedMidi !== null) {
+          facts.push(li(`Heard ${midiName(j.playedMidi)}, ${intervalWords(Math.round(j.playedMidi) - exp.realValue)}; octave slips count as right.`));
+        } else if (j.pitch === 'unknown') {
+          facts.push(li("The pitch couldn't be read, so only the timing was judged."));
+        }
+      }
+      if (j.timingMs !== null) facts.push(li(`Timing: ${timingWords(j.timingMs, tempo, j.speed)} (at ${Math.round(j.speed * 100)}% speed).`));
+      else facts.push(li('Timing not measured for this note (no clear attack).'));
+      if (j.playedMidi !== null) {
+        const cents = Math.round((j.playedMidi - Math.round(j.playedMidi)) * 100);
+        if (Math.abs(cents) >= 25) facts.push(li(`Your note was ${Math.abs(cents)}¢ ${cents > 0 ? 'sharp' : 'flat'}. Check your tuning.`));
+      }
+    }
+  }
+  $('detail-facts').replaceChildren(...facts);
+
+  // All attempts at this beat, oldest first.
+  const chips = list.map((a) => {
+    const chip = document.createElement('span');
+    chip.className = `chip ${markClass(a)}`;
+    chip.textContent =
+      a.result === 'missed'
+        ? 'missed'
+        : a.result === 'wrong' && a.playedMidi !== null
+          ? midiName(a.playedMidi)
+          : a.timingMs === null
+            ? 'hit'
+            : `${a.timingMs > 0 ? '+' : ''}${Math.round(a.timingMs)}`;
+    chip.title = `${describe(a)} at ${Math.round(a.speed * 100)}%`;
+    return chip;
+  });
+  const hits = list.filter((a) => a.result === 'hit');
+  const timed = hits.filter((a) => a.timingMs !== null).map((a) => a.timingMs!);
+  const avg = timed.length ? Math.round(timed.reduce((x, y) => x + y, 0) / timed.length) : null;
+  $('detail-attempts-summary').textContent = list.length
+    ? `${list.length} attempt${list.length === 1 ? '' : 's'}: ${hits.length} hit${avg === null ? '' : `, average ${avg > 0 ? '+' : ''}${avg} ms`}`
+    : '';
+  $('detail-attempts').replaceChildren(...chips);
+  const bar = beat.voice.bar.index;
+  const loop = $('detail-loop');
+  loop.textContent = `Loop bar ${bar + 1}`;
+  loop.onclick = () => selectBars(bar, bar);
+}
+
+// Hover: a quick summary of the judged note under the pointer.
+let hoverFrame = 0;
+$('score-host').addEventListener('mousemove', (e) => {
+  if (hoverFrame) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    const box = $('overlay').getBoundingClientRect();
+    const j = overlay.hitTest(e.clientX - box.left, e.clientY - box.top);
+    const tip = $('tooltip');
+    if (!j) {
+      tip.hidden = true;
+      return;
+    }
+    const n = attempts.get(j.note.beat.id)?.length ?? 1;
+    tip.textContent = `${describe(j)}${n > 1 ? ` · ${n} attempts` : ''} · click for details`;
+    tip.className = `tooltip ${markClass(j)}`;
+    tip.hidden = false;
+    tip.style.left = `${Math.min(window.innerWidth - tip.offsetWidth - 8, e.clientX + 14)}px`;
+    tip.style.top = `${e.clientY + 16}px`;
+  });
+});
+$('score-host').addEventListener('mouseleave', () => ($('tooltip').hidden = true));
 
 /** Notes heard in the last second, so a pass that opens late can still claim them. */
 const recent: { played: PlayedNote; at: number; matched: boolean; extraIn: Pass | null }[] = [];

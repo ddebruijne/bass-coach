@@ -15,6 +15,8 @@ export type PitchResult = 'ok' | 'octave' | 'wrong' | 'unknown' | 'ignored';
 export interface Judgement {
   note: ExpectedNote;
   passId: number;
+  /** Playback speed of the pass (1 = 100%). */
+  speed: number;
   result: 'hit' | 'wrong' | 'missed';
   /** Played minus expected, in real ms (positive = late). Null when missed or approximate. */
   timingMs: number | null;
@@ -170,6 +172,7 @@ export class Matcher {
     const j: Judgement = {
       note: best.note,
       passId: best.pass.id,
+      speed: best.pass.speed,
       result: pitch === 'wrong' ? 'wrong' : 'hit',
       timingMs: played.approx ? null : timing,
       timingClass: this.classify(timing),
@@ -192,6 +195,7 @@ export class Matcher {
         const j: Judgement = {
           note: inst.note,
           passId: inst.pass.id,
+          speed: inst.pass.speed,
           result: 'missed',
           timingMs: null,
           timingClass: null,
