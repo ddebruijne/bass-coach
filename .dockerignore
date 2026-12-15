@@ -1,0 +1,8 @@
+node_modules
+dist
+public/font
+public/soundfont
+.e2e
+.git
+.env
+*.log

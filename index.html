@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bass Coach</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%235b9dff'/%3E%3Cpath d='M8 22h16M8 17h16M8 12h16' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='13' cy='17' r='3' fill='%2322c55e'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">Bass Coach</div>
+      <div class="group">
+        <button id="open-btn" title="Open a Guitar Pro / MusicXML file (or drop one on the page)">Open…</button>
+        <input id="file-input" type="file" accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.xml,.musicxml,.mxl,.cap" hidden />
+        <button id="library-btn" hidden>Library</button>
+        <button id="demo-btn">Demo</button>
+      </div>
+      <div class="group song">
+        <div id="song-title">–</div>
+        <select id="track-select" title="Track you are playing"></select>
+      </div>
+      <div class="group transport">
+        <button id="stop-btn" title="Stop (back to start)" disabled>■</button>
+        <button id="play-btn" class="primary" title="Play / pause (Space)" disabled>▶</button>
+        <label class="speed" title="Playback speed">
+          <button id="speed-down" class="small">−</button>
+          <input id="speed" type="range" min="25" max="150" step="5" value="100" />
+          <button id="speed-up" class="small">+</button>
+          <span id="speed-value">100%</span>
+        </label>
+        <button id="loop-btn" class="toggle" title="Loop the selection or the whole song (L). Drag over the tab to select bars.">Loop</button>
+        <button id="clear-range-btn" class="small" title="Clear bar selection" hidden>✕</button>
+      </div>
+      <div class="group">
+        <button id="countin-btn" class="toggle" title="One bar count-in before playback">Count-in</button>
+        <button id="metronome-btn" class="toggle" title="Metronome click during playback">Click</button>
+        <label title="How loud the original bass part plays">Bass in mix
+          <select id="bassmix-select">
+            <option value="off">off</option>
+            <option value="quiet">quiet</option>
+            <option value="full">full</option>
+          </select>
+        </label>
+        <button id="notation-btn" class="toggle" title="Show standard notation above the tab">Notation</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="score">
+        <div id="score-host">
+          <div id="alphaTab"></div>
+          <div id="overlay"></div>
+        </div>
+      </section>
+
+      <aside id="coach">
+        <section class="panel">
+          <h2>Input</h2>
+          <div class="row">
+            <button id="listen-btn" class="primary">Start listening</button>
+            <select id="device-select" title="Audio input device" hidden></select>
+          </div>
+          <div class="row" id="channel-row" hidden>
+            <label>Channel
+              <select id="channel-select">
+                <option value="auto">auto</option>
+                <option value="0">input 1</option>
+                <option value="1">input 2</option>
+              </select>
+            </label>
+            <span id="channel-info" class="muted"></span>
+          </div>
+          <div class="meter" title="Input level"><div id="meter-fill"></div><div id="meter-gate"></div><span id="meter-text">–</span></div>
+          <div class="tuner">
+            <div id="tuner-note">–</div>
+            <div class="tuner-scale"><div class="tuner-center"></div><div id="tuner-needle"></div></div>
+            <div id="tuner-cents" class="muted"></div>
+          </div>
+          <details>
+            <summary>Detection and latency</summary>
+            <label class="slider">Sensitivity <input id="sensitivity" type="range" min="0" max="1" step="0.05" /> <span id="sensitivity-value"></span></label>
+            <label class="slider">Noise gate <input id="gate" type="range" min="-80" max="-20" step="1" /> <span id="gate-value"></span></label>
+            <label class="slider">Strictness
+              <select id="strictness-select">
+                <option value="relaxed">relaxed (±40/80 ms)</option>
+                <option value="normal">normal (±30/60 ms)</option>
+                <option value="strict">strict (±20/40 ms)</option>
+              </select>
+            </label>
+            <label class="slider">Latency offset <input id="latency" type="number" step="1" /> ms</label>
+            <div class="row"><button id="calibrate-btn">Calibrate latency</button><span id="latency-info" class="muted"></span></div>
+          </details>
+        </section>
+
+        <section class="panel">
+          <h2>Now</h2>
+          <div class="stats">
+            <div><b id="live-accuracy">–</b><small>notes hit</small></div>
+            <div><b id="live-ontime">–</b><small>on time</small></div>
+            <div><b id="live-streak">0</b><small>streak</small></div>
+          </div>
+          <div id="last-note" class="last-note muted">Play along and every note gets marked on the tab.</div>
+          <div class="strip" title="Timing of recent notes: left = early, right = late (±120 ms)">
+            <div class="strip-zone" id="strip-zone"></div>
+            <div class="strip-center"></div>
+            <div id="strip-dots"></div>
+            <span class="strip-label left">early</span><span class="strip-label right">late</span>
+          </div>
+        </section>
+
+        <section class="panel" id="summary-panel" hidden>
+          <h2 id="summary-title">Last run</h2>
+          <div class="stats wide">
+            <div><b id="sum-accuracy"></b><small>notes hit</small></div>
+            <div><b id="sum-ontime"></b><small>on time</small></div>
+            <div><b id="sum-mean"></b><small>avg offset</small></div>
+            <div><b id="sum-spread"></b><small>spread</small></div>
+          </div>
+          <div id="sum-counts" class="muted"></div>
+          <ul id="sum-tips"></ul>
+          <button id="weakspot-btn" hidden></button>
+        </section>
+
+        <section class="panel">
+          <h2>Speed trainer</h2>
+          <label class="check"><input id="trainer-enabled" type="checkbox" /> Speed up when a loop pass is clean</label>
+          <div class="row">
+            <label>at <select id="trainer-target">
+              <option value="0.8">80%</option>
+              <option value="0.9">90%</option>
+              <option value="0.95">95%</option>
+            </select> hit</label>
+            <label>step <select id="trainer-step">
+              <option value="0.02">2%</option>
+              <option value="0.05">5%</option>
+              <option value="0.1">10%</option>
+            </select></label>
+            <label>up to <select id="trainer-max">
+              <option value="0.8">80%</option>
+              <option value="0.9">90%</option>
+              <option value="1">100%</option>
+              <option value="1.1">110%</option>
+            </select></label>
+          </div>
+          <div class="muted small">Loop a few bars, start slow. Under 60% hit it steps back down.</div>
+        </section>
+
+        <section class="panel">
+          <h2>History</h2>
+          <table id="history"><tbody></tbody></table>
+          <div id="history-empty" class="muted small">Runs of this song show up here.</div>
+        </section>
+      </aside>
+    </main>
+
+    <footer id="status">Loading…</footer>
+
+    <dialog id="library-dialog">
+      <form method="dialog" class="dialog-head">
+        <input id="library-filter" type="search" placeholder="Filter tabs" autocomplete="off" />
+        <button value="close">Close</button>
+      </form>
+      <ul id="library-list"></ul>
+    </dialog>
+
+    <div id="banner" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
