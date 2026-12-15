@@ -658,13 +658,24 @@ input.onNotes = (notes: HeardNote[]) => {
   }
 };
 
+let lastFrameError = '';
+
 function frame(): void {
-  if (matcher) {
+  // Schedule first: an error below must not stop runs from finishing.
+  requestAnimationFrame(frame);
+  if (!matcher) return;
+  try {
     const now = performance.now();
     for (const j of matcher.expire(now)) onJudgement(j);
     for (const p of matcher.takeFinishedPasses()) onPassFinished(p);
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (msg !== lastFrameError) {
+      lastFrameError = msg;
+      console.error(e);
+      status(`Something went wrong while scoring: ${msg}`, true);
+    }
   }
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
@@ -672,9 +683,9 @@ function onPassFinished(pass: Pass): void {
   if (!song || !matcher) return;
   if (mode === 'calibrate') return finishCalibration(pass);
   const s = summarize(pass, matcher.settings.goodMs, song.riffs);
-  if (s.total < 4) return;
+  if (s.total === 0) return;
   renderSummary(s);
-  if (s.total >= 8) {
+  if (s.total >= 4) {
     const fromBar = Math.min(...pass.judgements.map((j) => j.note.barIndex)) + 1;
     const toBar = Math.max(...pass.judgements.map((j) => j.note.barIndex)) + 1;
     addHistory(song.key, {
@@ -711,10 +722,13 @@ function runSpeedTrainer(pass: Pass, s: PassSummary): void {
 }
 
 function renderSummary(s: PassSummary): void {
-  $('summary-panel').hidden = false;
+  const panel = $('summary-panel');
+  panel.hidden = false;
+  panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const bars = (ms: number | null) => (ms === null ? 'end' : String(barAtTick(song!.tempo.msToTick(ms - 1)) + 1));
   const from = barAtTick(song!.tempo.msToTick(s.fromSongMs)) + 1;
-  $('summary-title').textContent = `Last run: bars ${from}–${bars(s.toSongMs)} at ${pct(s.speed)}`;
+  const to = bars(s.toSongMs);
+  $('summary-title').textContent = `Last run: ${to === String(from) ? `bar ${from}` : `bars ${from}–${to}`} at ${pct(s.speed)}`;
   $('sum-accuracy').textContent = pct(s.accuracy);
   $('sum-ontime').textContent = s.hits ? pct(s.onTime) : '–';
   $('sum-mean').textContent = s.meanMs === null ? '–' : `${s.meanMs > 0 ? '+' : ''}${Math.round(s.meanMs)}ms`;
