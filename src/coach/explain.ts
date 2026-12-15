@@ -96,9 +96,20 @@ export function timingWords(ms: number, tempoBpm: number, speed: number): string
 
 const PHASE: Record<number, string> = { 0: '', 240: ' e', 480: ' &', 720: ' a', 320: ' trip', 640: ' let' };
 
-/** "bar 12, beat 3 &" from a beat's offset inside its bar (ticks, 960 per quarter). */
-export function beatLabel(barIndex: number, playbackStart: number): string {
+/** "beat 3 &" from a beat's offset inside its bar (ticks, 960 per quarter). */
+export function beatPosition(playbackStart: number): string {
   const beat = Math.floor(playbackStart / 960) + 1;
   const phase = PHASE[playbackStart % 960];
-  return `bar ${barIndex + 1}, beat ${beat}${phase ?? '+'}`;
+  return `beat ${beat}${phase ?? '+'}`;
+}
+
+/** "bar 12, beat 3 &". */
+export function beatLabel(barIndex: number, playbackStart: number): string {
+  return `bar ${barIndex + 1}, ${beatPosition(playbackStart)}`;
+}
+
+/** "14, 18 and 22" from zero-based bar indexes. */
+export function barList(bars: number[]): string {
+  const n = bars.map((b) => String(b + 1));
+  return n.length <= 1 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
 }

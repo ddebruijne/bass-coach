@@ -1,5 +1,27 @@
-import { midiName } from '../score/expected';
+import { midiName, type ExpectedNote } from '../score/expected';
+import { barList, beatPosition } from './explain';
 import type { Judgement, Pass } from './matcher';
+
+/** Which bars are written out identically (see score/patterns.ts). */
+export interface RiffInfo {
+  groupOfBar: Map<number, number[]>;
+  /** Same key for the same beat position in identical bars. */
+  keyOf(note: ExpectedNote): string;
+}
+
+/** A riff (set of identical bars) that went wrong in more than one place this pass. */
+export interface RiffTrouble {
+  /** All bars with this riff, zero-based. */
+  bars: number[];
+  /** The ones that had mistakes this pass. */
+  troubledBars: number[];
+  errors: number;
+  total: number;
+  /** The beat inside the bar that went wrong in the most occurrences, e.g. "beat 3 &". */
+  position: string | null;
+  /** What went wrong there, e.g. "played A1 instead of G1". */
+  detail: string | null;
+}
 
 export interface BarStat {
   barIndex: number;
@@ -30,6 +52,7 @@ export interface PassSummary {
   bars: BarStat[];
   /** Two-bar stretch with the most trouble, as zero-based master bar indexes. */
   weakSpot: { fromBar: number; toBar: number; errors: number; total: number } | null;
+  riff: RiffTrouble | null;
   tips: string[];
 }
 
@@ -53,7 +76,7 @@ function isError(j: Judgement): boolean {
   return j.result !== 'hit' || j.timingClass === 'early' || j.timingClass === 'late';
 }
 
-export function summarize(pass: Pass, goodMs: number): PassSummary {
+export function summarize(pass: Pass, goodMs: number, riffs?: RiffInfo): PassSummary {
   const js = pass.judgements;
   const count = (f: (j: Judgement) => boolean) => js.filter(f).length;
   const hits = count((j) => j.result === 'hit');
@@ -79,6 +102,7 @@ export function summarize(pass: Pass, goodMs: number): PassSummary {
     sdMs: timings.length > 1 ? sd(timings) : null,
     bars: [],
     weakSpot: null,
+    riff: null,
     tips: [],
   };
 
@@ -105,8 +129,60 @@ export function summarize(pass: Pass, goodMs: number): PassSummary {
       if (!cur || w.errors > cur.errors || (w.errors === cur.errors && rate(w) > rate(cur))) s.weakSpot = w;
     }
   }
+  if (riffs) s.riff = findRiffTrouble(js, riffs);
   s.tips = coachingTips(s, js, timed);
   return s;
+}
+
+function findRiffTrouble(js: Judgement[], riffs: RiffInfo): RiffTrouble | null {
+  const byGroup = new Map<string, { group: number[]; list: Judgement[] }>();
+  for (const j of js) {
+    const group = riffs.groupOfBar.get(j.note.barIndex);
+    if (!group) continue;
+    const key = group.join(',');
+    const entry = byGroup.get(key) ?? { group, list: [] };
+    entry.list.push(j);
+    byGroup.set(key, entry);
+  }
+  let best: RiffTrouble | null = null;
+  for (const { group, list } of byGroup.values()) {
+    if (new Set(list.map((j) => j.note.barIndex)).size < 2) continue;
+    const errors = list.filter(isError);
+    const troubledBars = [...new Set(errors.map((j) => j.note.barIndex))].sort((a, b) => a - b);
+    if (errors.length < 3 || troubledBars.length < 2 || errors.length / list.length < 0.2) continue;
+    if (best && errors.length <= best.errors) continue;
+
+    // The beat position that went wrong in the most occurrences of the riff.
+    const byKey = new Map<string, Judgement[]>();
+    for (const j of errors) byKey.set(riffs.keyOf(j.note), [...(byKey.get(riffs.keyOf(j.note)) ?? []), j]);
+    const barsOf = (l: Judgement[]) => new Set(l.map((j) => j.note.barIndex)).size;
+    const spot = [...byKey.values()].filter((l) => barsOf(l) >= 2).sort((a, b) => barsOf(b) - barsOf(a))[0];
+    best = {
+      bars: group,
+      troubledBars,
+      errors: errors.length,
+      total: list.length,
+      position: spot ? beatPosition(spot[0].note.barOffset) : null,
+      detail: spot ? describeSpot(spot) : null,
+    };
+  }
+  return best;
+}
+
+/** The most common way a spot went wrong. */
+function describeSpot(l: Judgement[]): string {
+  const wrong = l.filter((j) => j.result === 'wrong' && j.playedMidi !== null);
+  const missed = l.filter((j) => j.result === 'missed');
+  const off = l.filter((j) => j.result === 'hit' && j.timingMs !== null);
+  if (wrong.length >= missed.length && wrong.length >= off.length) {
+    const counts = new Map<string, number>();
+    for (const j of wrong) counts.set(midiName(j.playedMidi!), (counts.get(midiName(j.playedMidi!)) ?? 0) + 1);
+    const played = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    return `played ${played} instead of ${midiName(wrong[0].note.midis[0])}`;
+  }
+  if (missed.length >= off.length) return 'missed';
+  const avg = Math.round(mean(off.map((j) => j.timingMs!)));
+  return `${Math.abs(avg)} ms ${avg < 0 ? 'early' : 'late'}`;
 }
 
 function coachingTips(s: PassSummary, js: Judgement[], timed: Judgement[]): string[] {
@@ -160,7 +236,17 @@ function coachingTips(s: PassSummary, js: Judgement[], timed: Judgement[]): stri
     }
   }
 
-  if (s.weakSpot) {
+  if (s.riff) {
+    const r = s.riff;
+    const where = r.position ? `, mostly ${r.position} (${r.detail})` : '';
+    tips.push(
+      `Bars ${barList(r.bars)} are the same riff, and ${r.troubledBars.length} of them had mistakes${where}. ` +
+        `Loop bar ${r.troubledBars[0] + 1} until it's clean; the others will follow.`,
+    );
+  }
+
+  const weakInRiff = s.weakSpot && s.riff?.bars.includes(s.weakSpot.fromBar);
+  if (s.weakSpot && !weakInRiff) {
     const range = s.weakSpot.fromBar === s.weakSpot.toBar ? bar(s.weakSpot.fromBar) : `bars ${s.weakSpot.fromBar + 1}-${s.weakSpot.toBar + 1}`;
     tips.push(`Most trouble in ${range} (${s.weakSpot.errors} of ${s.weakSpot.total} notes off). Loop it on its own.`);
   }

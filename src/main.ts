@@ -5,11 +5,12 @@ import { freqToMidi } from './audio/dsp/yin';
 import { AudioInput, type HeardNote, type InputStatus } from './audio/input';
 import { PlaybackClock } from './coach/clock';
 import { DEFAULT_MATCH, Matcher, STRICTNESS, type Judgement, type MatchSettings, type Pass, type PlayedNote } from './coach/matcher';
-import { beatLabel, explainPosition, intervalWords, pitchClass, timingWords } from './coach/explain';
-import { summarize, type PassSummary } from './coach/summary';
+import { barList, beatLabel, explainPosition, intervalWords, pitchClass, timingWords } from './coach/explain';
+import { summarize, type PassSummary, type RiffInfo } from './coach/summary';
 import { addHistory, loadHistory, loadSettings, saveSettings, type BassMix, type HistoryEntry, type Strictness } from './app/storage';
 import { TempoMap, extractExpected, findBassTrack, midiName, type ExpectedNote } from './score/expected';
 import { CALIBRATION_TEX, DEMO_TEX } from './score/exercises';
+import { findBarPatterns, type BarPatterns } from './score/patterns';
 import { ScoreOverlay, describe, markClass } from './ui/overlay';
 
 type Score = alphaTab.model.Score;
@@ -29,6 +30,9 @@ interface Song {
   key: string;
   tempo: TempoMap;
   notes: ExpectedNote[];
+  /** Bars the tab writes out identically. */
+  patterns: BarPatterns;
+  riffs: RiffInfo;
 }
 
 let song: Song | null = null;
@@ -101,9 +105,14 @@ function buildSong(): void {
     key: `${score.title}|${score.artist}|${track.name}`,
     tempo,
     notes: extractExpected(track, lookup, tempo),
+    patterns: findBarPatterns(track),
+    riffs: { groupOfBar: new Map(), keyOf: () => '' },
   };
+  const patterns = song.patterns;
+  song.riffs = { groupOfBar: patterns.groupOfBar, keyOf: (n) => patterns.keyOf(n.beat) };
   matcher = new Matcher(song.notes, matchSettings());
   attempts.clear();
+  riffAttempts.clear();
   selectBeat(null);
   if (previous && previous.score === score && previous.track !== track) applyBassMix(previous.track, 'full');
   applyBassMix(track, mode === 'calibrate' ? 'quiet' : settings.bassMix);
@@ -279,7 +288,9 @@ function barAtTick(tick: number): number {
 api.playbackRangeChanged.on((e) => {
   const r = e.playbackRange;
   $('clear-range-btn').hidden = !r;
-  $('loop-btn').textContent = r ? `Loop bars ${barAtTick(r.startTick) + 1}–${barAtTick(Math.max(r.startTick, r.endTick - 1)) + 1}` : 'Loop';
+  const from = r ? barAtTick(r.startTick) + 1 : 0;
+  const to = r ? barAtTick(Math.max(r.startTick, r.endTick - 1)) + 1 : 0;
+  $('loop-btn').textContent = !r ? 'Loop' : from === to ? `Loop bar ${from}` : `Loop bars ${from}–${to}`;
 });
 
 $('clear-range-btn').addEventListener('click', () => {
@@ -468,13 +479,22 @@ function onJudgement(j: Judgement): void {
   list.push(j);
   if (list.length > 12) list.shift();
   attempts.set(j.note.beat.id, list);
-  if (selectedBeat === j.note.beat) renderDetails();
+  if (song) {
+    const key = song.patterns.keyOf(j.note.beat);
+    const all = riffAttempts.get(key) ?? [];
+    all.push(j);
+    if (all.length > 30) all.shift();
+    riffAttempts.set(key, all);
+  }
+  if (selectedBeat && song && song.patterns.keyOf(selectedBeat) === song.patterns.keyOf(j.note.beat)) renderDetails();
 }
 
 // ---------------------------------------------------------------- note details
 
 /** Every judgement per beat (keyed by beat id) since the song loaded. */
 const attempts = new Map<number, Judgement[]>();
+/** The same, pooled across identical bars (keyed by BarPatterns.keyOf). */
+const riffAttempts = new Map<string, Judgement[]>();
 let selectedBeat: alphaTab.model.Beat | null = null;
 
 function selectBeat(beat: alphaTab.model.Beat | null): void {
@@ -522,8 +542,9 @@ function renderDetails(): void {
   const result = $('detail-result');
   const facts: HTMLLIElement[] = [];
   if (!j) {
+    const twinsPlayed = (riffAttempts.get(song.patterns.keyOf(beat))?.length ?? 0) > 0;
     result.className = 'detail-result muted';
-    result.textContent = expected ? 'Not played yet.' : 'Not part of the scored notes.';
+    result.textContent = !expected ? 'Not part of the scored notes.' : twinsPlayed ? 'Not played in this bar yet.' : 'Not played yet.';
   } else {
     result.className = `detail-result ${markClass(j)}`;
     const tempo = song.tempo.tempoAt(j.note.tick);
@@ -556,8 +577,10 @@ function renderDetails(): void {
   }
   $('detail-facts').replaceChildren(...facts);
 
-  // All attempts at this beat, oldest first.
-  const chips = list.map((a) => {
+  // Attempts at this note, pooled across bars the tab writes out identically.
+  const twins = song.patterns.groupOfBar.get(beat.voice.bar.index);
+  const pooled = twins ? (riffAttempts.get(song.patterns.keyOf(beat)) ?? []) : list;
+  const chips = pooled.map((a) => {
     const chip = document.createElement('span');
     chip.className = `chip ${markClass(a)}`;
     chip.textContent =
@@ -568,15 +591,23 @@ function renderDetails(): void {
           : a.timingMs === null
             ? 'hit'
             : `${a.timingMs > 0 ? '+' : ''}${Math.round(a.timingMs)}`;
-    chip.title = `${describe(a)} at ${Math.round(a.speed * 100)}%`;
+    chip.title = `${twins ? `Bar ${a.note.barIndex + 1}: ` : ''}${describe(a)} at ${Math.round(a.speed * 100)}%`;
     return chip;
   });
-  const hits = list.filter((a) => a.result === 'hit');
+  const hits = pooled.filter((a) => a.result === 'hit');
   const timed = hits.filter((a) => a.timingMs !== null).map((a) => a.timingMs!);
   const avg = timed.length ? Math.round(timed.reduce((x, y) => x + y, 0) / timed.length) : null;
-  $('detail-attempts-summary').textContent = list.length
-    ? `${list.length} attempt${list.length === 1 ? '' : 's'}: ${hits.length} hit${avg === null ? '' : `, average ${avg > 0 ? '+' : ''}${avg} ms`}`
-    : '';
+  const tally = `${pooled.length} attempt${pooled.length === 1 ? '' : 's'}${twins ? ' across them' : ''}: ${hits.length} hit${avg === null ? '' : `, average ${avg > 0 ? '+' : ''}${avg} ms`}.`;
+  const wrongCounts = new Map<string, number>();
+  for (const a of pooled) if (a.result === 'wrong' && a.playedMidi !== null) wrongCounts.set(midiName(a.playedMidi), (wrongCounts.get(midiName(a.playedMidi)) ?? 0) + 1);
+  const habit = [...wrongCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+  $('detail-attempts-summary').textContent = [
+    twins ? `Same riff in bars ${barList(twins)}.` : '',
+    pooled.length ? tally : '',
+    habit && habit[1] >= 2 ? `You tend to play ${habit[0]} here (${habit[1]}x).` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   $('detail-attempts').replaceChildren(...chips);
   const bar = beat.voice.bar.index;
   const loop = $('detail-loop');
@@ -640,7 +671,7 @@ requestAnimationFrame(frame);
 function onPassFinished(pass: Pass): void {
   if (!song || !matcher) return;
   if (mode === 'calibrate') return finishCalibration(pass);
-  const s = summarize(pass, matcher.settings.goodMs);
+  const s = summarize(pass, matcher.settings.goodMs, song.riffs);
   if (s.total < 4) return;
   renderSummary(s);
   if (s.total >= 8) {
@@ -699,9 +730,16 @@ function renderSummary(s: PassSummary): void {
       return li;
     }),
   );
+  // One loop button: the repeated riff if it caused at least as much trouble, else the weak spot.
   const btn = $('weakspot-btn');
-  btn.hidden = !s.weakSpot;
-  if (s.weakSpot) {
+  const riff = s.riff && s.riff.errors >= (s.weakSpot?.errors ?? 0) ? s.riff : null;
+  btn.hidden = !riff && !s.weakSpot;
+  if (riff) {
+    const bar = riff.troubledBars[0];
+    const others = riff.bars.filter((b) => b !== bar);
+    btn.textContent = `Loop bar ${bar + 1} (same riff as ${others.length === 1 ? 'bar' : 'bars'} ${barList(others)})`;
+    btn.onclick = () => selectBars(bar, bar);
+  } else if (s.weakSpot) {
     const { fromBar, toBar } = s.weakSpot;
     btn.textContent = fromBar === toBar ? `Loop bar ${fromBar + 1}` : `Loop bars ${fromBar + 1}–${toBar + 1}`;
     btn.onclick = () => selectBars(fromBar, toBar);

@@ -17,6 +17,7 @@ function notes(midis: number[], gapMs = 250): ExpectedNote[] {
     barIndex: Math.floor(i / 8),
     occurrence: 0,
     beatPhase: (i * 480) % 960,
+    barOffset: (i * 480) % 3840,
   }));
 }
 

@@ -33,6 +33,8 @@ export interface ExpectedNote {
   occurrence: number;
   /** Tick offset within the quarter note (0 = on the beat, 480 = offbeat 8th...). */
   beatPhase: number;
+  /** Tick offset of the beat within its bar. */
+  barOffset: number;
 }
 
 const QUARTER = 960;
@@ -154,6 +156,7 @@ export function extractExpected(track: Track, lookup: MidiTickLookup, tempo: Tem
           barIndex,
           occurrence,
           beatPhase: beat.playbackStart % QUARTER,
+          barOffset: beat.playbackStart,
         });
       }
     }
