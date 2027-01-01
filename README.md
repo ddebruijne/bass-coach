@@ -37,22 +37,39 @@ The image builds the app, runs the tests, and serves the result with a small
 Node server (no other dependencies) on port 8080 inside the container. The
 MyTabs `tabs` folder is mounted read-only at `/library`.
 
-1. Copy this folder to the server.
-2. `cp .env.example .env` and set `ITSMYTABS_TABS` to the server path of the
-   itsmytabs `tabs` folder. Change `BASS_COACH_PORT` if 8723 is taken.
-3. `docker compose up -d --build`
-4. In Pangolin, add an HTTP resource that points at the server on
-   `BASS_COACH_PORT` (or at `bass-coach:8080` if you put the container on
-   Newt's Docker network; see the comment in `compose.yaml`).
+Every push to `main` publishes a multi-arch (amd64 + arm64) image to GHCR:
+`ghcr.io/ddebruijne/bass-coach:latest`. Tags also get `:sha-<commit>`, and
+pushing a `v*` tag adds `:<version>`.
+
+1. Copy `compose.yaml` to the server. No source checkout or `.env` is needed.
+2. Edit the `source:` path in the `volumes:` section to the itsmytabs `tabs`
+   folder on the server.
+3. `docker compose up -d`
+4. In Pangolin, add an HTTP resource that points at the server on port 8723 (or
+   at `bass-coach:8080` if you put the container on Newt's Docker network; see
+   the comment in `compose.yaml`).
+
+`docker compose pull && docker compose up -d` picks up a newer image later.
+
+The GHCR package is private by default. Either make it public in the package
+settings, or log in on the server once:
+
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+```
+
+`GHCR_TOKEN` needs only the `read:packages` scope.
+
+To build from a checkout instead, replace the `image:` line in `compose.yaml`
+with `build: .` and run `docker compose up -d --build`.
 
 The browser only allows microphone access over HTTPS (or on localhost), so open
 it through the Pangolin URL, not `http://<server-ip>:8723`. Pangolin's login in
 front of it is fine.
 
 `docker logs bass-coach` shows how many tabs the server found. If it reports
-folders it couldn't read, set `BASS_COACH_USER` in `.env` to the uid:gid that
-owns the itsmytabs files and recreate the container. Every `docker compose`
-command reads `.env`, so run them from this folder.
+folders it couldn't read, set `user:` in `compose.yaml` to the uid:gid that owns
+the itsmytabs files (`stat -c '%u:%g' <folder>`) and recreate the container.
 
 ## Setup with a Scarlett Solo
 

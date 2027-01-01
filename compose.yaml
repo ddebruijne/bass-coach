@@ -2,18 +2,21 @@ name: bass-coach
 
 services:
   bass-coach:
-    build: .
-    image: bass-coach:latest
+    # Published by .github/workflows/publish.yaml on every push to main.
+    image: ghcr.io/ddebruijne/bass-coach:latest
     container_name: bass-coach
     restart: unless-stopped
-    # Must be able to read the itsmytabs files (see .env.example).
-    user: "${BASS_COACH_USER:-1000:1000}"
+    # Must be able to read the itsmytabs files.
+    user: 1000:1000
     ports:
-      - "${BASS_COACH_PORT:-8723}:8080"
+      - 8723:8080
     volumes:
-      # The itsmytabs "tabs" folder, read-only. Compose stops with this message if it isn't set.
+      # Path ON THE SERVER to the itsmytabs "tabs" folder, read-only. On your Mac
+      # it's /Volumes/DockerContainerData/itsmytabs/tabs; use wherever that share
+      # lives on the server. Point this at the folder containing the per-tab
+      # folders (the one with config.json and tab.gp in each).
       - type: bind
-        source: ${ITSMYTABS_TABS:?set ITSMYTABS_TABS in .env to the itsmytabs tabs folder on this server}
+        source: /path/to/DockerContainerData/itsmytabs/tabs
         target: /library
         read_only: true
     read_only: true
